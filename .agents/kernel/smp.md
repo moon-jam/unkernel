@@ -404,8 +404,9 @@ either way (`vendor/smp-deferred/load/README.md`).
 ## Devices
 
 Device imports answer only on CPU 0, except kwblk's submit for the reads
-below; another CPU's host ends the session if one is called there (js.md).
-So:
+below and the module backend's `wasm_kmod_*` (each host instantiates
+modules into its own instance, kernel/kmod.md); another CPU's host ends
+the session if one is called there (js.md). So:
 
 - **hvc_wasm**: CPU 0's console interrupt pulls input into a FIFO and
   records the window size; khvcd reads those on any CPU. Output works on

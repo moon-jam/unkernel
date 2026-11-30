@@ -29,6 +29,13 @@
   (`vendor/toolchain/bin/.llvm-patches`): a kernel build rebuilds a
   toolchain whose patches were added or changed since.
 - Kbuild runs everything through `kernel/tools/fake-llvm/llvm-wrapper.py`.
+  It adds its final-link flags to neither a relocatable (`-r`) nor a
+  `-shared` link (a module, kernel/kmod.md).
+- Defects of the linker-script support that the kernel works around
+  (kernel/kmod.md, Toolchain): `SORT()` matching an input section keeps a
+  stale iterator (vmlinux.lds.S defines it away), and a label before a
+  section is the dot before the section's alignment (vmlinux.lds.S aligns
+  bounded sections' labels to 8).
 
 ## Binaryen
 
