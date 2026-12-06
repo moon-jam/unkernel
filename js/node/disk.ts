@@ -38,7 +38,8 @@ function fileStamp(fd: number): string {
 }
 
 /**
- * A disk image file, read and written in place (synchronous pread/pwrite).
+ * A disk image file, read and written in place (synchronous pread/pwrite,
+ * asynchronous flushes).
  *
  * Snapshots: a writable image's write generation lives in a sidecar file,
  * `<image>.kwsnap` ({"uid", "gen"}), created by the first snapshot that
@@ -103,7 +104,9 @@ export class FileDisk implements BlockDevice {
 	/** Sync the image, store the generation in the sidecar (created now if needed). */
 	snapshotSeal(): { state: DiskSnapshotState; done: Promise<void> } {
 		if (!this.readOnly) {
-			this.flush();
+			const seq = this.flushes.begin();
+			fs.fdatasyncSync(this.fd);
+			this.flushes.done(seq);
 			this.uid ??= randomBytes(16).toString("hex");
 			this.#writeSidecar(this.gen);
 			this.#sealed = true;
@@ -146,10 +149,9 @@ export class FileDisk implements BlockDevice {
 		}
 	}
 
-	flush(): void {
+	flush(): Promise<void> {
 		const seq = this.flushes.begin();
-		fs.fdatasyncSync(this.fd);
-		this.flushes.done(seq);
+		return new Promise<void>((resolve, reject) => fs.fdatasync(this.fd, (e) => (e ? reject(e) : resolve()))).then(() => this.flushes.done(seq));
 	}
 
 	close(): void {

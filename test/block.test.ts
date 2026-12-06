@@ -14,7 +14,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { CowDisk, DirectBlocks, HttpBase, SUBMIT_DEFER, SparseBase, ZeroBase, type BlockDevice, type DiskBase, type DiskSnapshotState, type OverlayStore, type StoreIndex } from "../js/core/block.ts";
+import { CowDisk, DirectBlocks, HttpBase, IRQ_BLOCK, OP_FLUSH, REQ_STATUS, SUBMIT_DEFER, SparseBase, ZeroBase, type BlockDevice, type DiskBase, type DiskSnapshotState, type OverlayStore, type StoreIndex } from "../js/core/block.ts";
 import { restoreSnapshotMemory, snapshotDiskMismatch } from "../js/core/snapshot.ts";
 import { decodeKwsparse, encodeKwsparse, isZeroBlock, readKwsparse } from "../js/core/kwsparse.ts";
 import { IRQ_SYNC, Kernel } from "../js/core/kernel.ts";
@@ -468,6 +468,28 @@ test("FileDisk: sizes of 4 GiB and more, flush counting; createImageFromKwsparse
 			d.close();
 		}
 		assert.equal(new FileDisk(file, { readOnly: true }).persistent, false);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("FileDisk: a flush completes later, off the vCPU's thread", async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kwblk-flush-"));
+	try {
+		const file = path.join(dir, "data.img");
+		fs.writeFileSync(file, new Uint8Array(8 * B));
+		const d = new FileDisk(file);
+		const k = fakeKernel([d]);
+		const req = 1024;
+		k.dv().setUint32(req + 4, OP_FLUSH, true);
+		const synced = d.whenFlushed(d.flushSeq);
+		assert.equal(k.block.submit(BigInt(req)), 1, "in flight, not completed during submit");
+		await synced;
+		await new Promise((r) => setImmediate(r));
+		assert.deepEqual(k.block.done, [BigInt(req)]);
+		assert.equal(k.dv().getInt32(req + REQ_STATUS, true), 0);
+		assert.equal(irqBits(k) & (1 << IRQ_BLOCK), 1 << IRQ_BLOCK);
+		d.close();
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
