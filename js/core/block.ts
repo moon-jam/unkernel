@@ -102,7 +102,7 @@ export interface BlockDevice {
 	readonly flushSeq?: number;
 	/** Resolves once a flush issued after the `after`-th one has completed successfully. */
 	whenFlushed?(after: number): Promise<void>;
-	/** A save in flight, if any (CowDisk): requestSync() waits for it when the kernel is not running. */
+	/** A save in flight, if any (CowDisk; FileDisk: its flushes): requestSync() waits for it when the kernel is not running. */
 	readonly saving?: Promise<void> | null;
 	/**
 	 * How another thread of this process can read the disk synchronously
@@ -396,7 +396,8 @@ export class BlockHost {
 /**
  * Counts flushes: flushSeq is the number of flushes issued, and
  * whenFlushed(n) resolves once a flush issued after the n-th one has
- * completed successfully. Flushes of one disk complete in order.
+ * completed successfully. A completed flush covers every flush issued
+ * before it, so done() ignores an older one that completes later.
  */
 export class FlushTracker {
 	flushSeq = 0;

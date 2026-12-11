@@ -484,11 +484,13 @@ test("FileDisk: a flush completes later, off the vCPU's thread", async () => {
 		k.dv().setUint32(req + 4, OP_FLUSH, true);
 		const synced = d.whenFlushed(d.flushSeq);
 		assert.equal(k.block.submit(BigInt(req)), 1, "in flight, not completed during submit");
+		assert.ok(d.saving, "settled() waits for it");
 		await synced;
 		await new Promise((r) => setImmediate(r));
 		assert.deepEqual(k.block.done, [BigInt(req)]);
 		assert.equal(k.dv().getInt32(req + REQ_STATUS, true), 0);
 		assert.equal(irqBits(k) & (1 << IRQ_BLOCK), 1 << IRQ_BLOCK);
+		assert.equal(d.saving, null, "nothing in flight for settled() to wait for");
 		d.close();
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
