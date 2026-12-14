@@ -15,7 +15,9 @@
 // One modules.cpio holds both kernels' sets (their releases differ:
 // 7.3.8+ and 7.3.8-smp+): the bundle of the two kernels with modules boots
 // it with 1 CPU and with 2, and modprobe and request_module() find the
-// booted kernel's set.
+// booted kernel's set. And modules built from source in the guest: Alpine
+// with the kernels' installed modules mounted at /lib/modules, whose build
+// tree Alpine's own clang, wasm-ld and wasm-opt build against.
 //
 //   node --test test/kmod.test.ts       (pnpm test:kmod runs the parser's tests too)
 //   UNKERNEL_TEST_KOUT=dir ...          the UP kernel with modules (default vendor/build/kernel-mod)
@@ -25,6 +27,9 @@
 //   UNKERNEL_TEST_CPUS=2,4,8 ...        CPU counts of the SMP tests
 //   UNKERNEL_TEST_KOUT_OTHER=dir ...    a UP kernel with modules of another build or configuration
 //                                       (another KOUT_MOD): the test modules built against it are refused
+//   UNKERNEL_TEST_APK=url ...           build modules in the guest, its toolchain from this Alpine mirror
+//                                       (https://dl-cdn.alpinelinux.org/alpine; a 125 MB download per kernel)
+//   UNKERNEL_TEST_DISTRO_DIR=dir ...    where alpine.erofs is for that (default vendor/build/distro)
 //   ZIG=path ...                        zig for the guest programs
 //
 // Each kernel's tests skip, saying why, when it or its modules are not built.
@@ -37,7 +42,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const sdk: typeof import("../js/node.ts") = await import("../js/node.ts");
-const { createKernel, FakeGattCentral, VirtualLeController, fakeDemoPeripheral, deviceAddress, formatAddress } = sdk;
+const { createKernel, nodeFs, FakeGattCentral, VirtualLeController, fakeDemoPeripheral, deviceAddress, formatAddress } = sdk;
 type Instance = Awaited<ReturnType<typeof createKernel>>;
 type BootOptions = NonNullable<Parameters<typeof createKernel>[0]>;
 
@@ -622,6 +627,43 @@ describe("kmod: one root for both kernels (the bundle of the kernels with module
 			await sh(vm, "umount /tmp/iso && modprobe -r isofs");
 			mods = await modules(vm);
 			assert.deepEqual([...mods.keys()].sort(), ["bluetooth", "kwbt", "libaes"], `left loaded: ${[...mods.keys()]}`);
+		});
+	}
+});
+
+describe("kmod: modules built in the guest (Alpine, the kernels' installed modules at /lib/modules)", () => {
+	const apk = process.env.UNKERNEL_TEST_APK;
+	const distro = path.join(env("UNKERNEL_TEST_DISTRO_DIR", "vendor/build/distro"), "alpine.erofs");
+	for (const [v, cpus] of [[UP, 1], [SMP, 2]] as const) {
+		const skip = v.skip || (!existsSync(distro) && `no ${distro} (kernel/build.sh distro alpine)`) || (!apk && "set UNKERNEL_TEST_APK=https://dl-cdn.alpinelinux.org/alpine (needs internet)");
+		test(`${v.name}: two modules, one using the other, build against /lib/modules/RELEASE/build with Alpine's packages, load into the running kernel and unload`, { skip, timeout: 1800000 }, async (t) => {
+			const vm = await boot(t, {
+				kernel: v.lowered, initrd: new Uint8Array(readFileSync(baseCpio)), distro, net: { kind: "net", backend: { kind: "direct" } }, ...(cpus > 1 ? { cpus } : {}),
+				mounts: {
+					"/lib/modules": { fs: nodeFs(path.join(kmodDir, "lib/modules")), readOnly: true },
+					"/src": { fs: nodeFs(path.join(root, "test/kmod")), readOnly: true },
+				},
+			});
+			const run = async (cmd: string) => {
+				const r = await vm.exec("sh", ["-ec", cmd], { user: "root" });
+				assert.equal(r.exitCode, 0, `${cmd}:\n${r.stdout}${r.stderr}`);
+				return r.stdout;
+			};
+			await run("modprobe isofs && modprobe -r isofs");
+			await run(`/etc/kw-apk-enable && sed -i 's|^.*/\\(v[0-9.]*/\\)|${apk}/\\1|' /etc/apk/repositories && apk add -q clang lld make binaryen`);
+			// CC=cc is what a Makefile that passes $(CC) on, as LKMPG's, gives Kbuild.
+			await run(`mkdir /tmp/m && cd /tmp/m && cp /src/kmt_a.c /src/kmt_b.c /src/kmt.h . && echo 'obj-m := kmt_a.o kmt_b.o' > Makefile &&
+				make -j${cpus} -C /lib/modules/$(uname -r)/build M=/tmp/m CC=cc modules`);
+			await run("dmesg -c");
+			await run("insmod /tmp/m/kmt_a.ko param=42 && insmod /tmp/m/kmt_b.ko");
+			assert.match(await run("cat /proc/kmt_b"), B_OK);
+			assert.equal((await run("cat /sys/module/kmt_a/parameters/param")).trim(), "42");
+			await run("rmmod kmt_b && rmmod kmt_a");
+			const log = await run("dmesg");
+			assert.match(log, /kmt_a: init on cpu \d+, magic 0x4b4d5441, bss 0, param 42/);
+			assert.match(log, /kmt_a: exit/);
+			assert.doesNotMatch(log, KERNEL_TROUBLE);
+			await run("make -C /lib/modules/$(uname -r)/build M=/tmp/m clean && ! ls /tmp/m/*.ko 2>/dev/null");
 		});
 	}
 });

@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Panda Wu
+# CC of a module build in the guest (GNUmakefile): the distro's clang with
+# the arguments kernel/tools/fake-llvm/llvm-wrapper.py gives the kernel's
+# (keep the two in step), without a Python start (0.4 s under kwemu) for
+# each of the 22 times Kbuild runs the compiler for one module.
+for a; do
+	shift
+	case $a in
+	--target=* | -march=*) ;;
+	*) set -- "$@" "$a" ;;
+	esac
+done
+exec clang --target=wasm64-unknown-unknown "$@" -mbulk-memory \
+	-D__linux__ -D__unix__ -D__unix '-D__builtin_return_address=(void*)'

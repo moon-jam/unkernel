@@ -7,8 +7,9 @@ made `=m`) into `vendor/build/kernel-mod` (`KW_SMP=1`: also the SMP one,
 `kernel-mod-smp`), its modules installed with depmod into
 `vendor/build/kmod/lib/modules/RELEASE` and that tree packed as
 `vendor/build/kmod/modules.cpio` (append it to an initramfs: `cat
-base.cpio modules.cpio`). A kernel with modules has a banner of its own
-(`#<id>-mod`, kernel.md, Build stamps).
+base.cpio modules.cpio`). `RELEASE/build`, left out of the cpio, is the
+tree to build modules against in the guest (below). A kernel with modules
+has a banner of its own (`#<id>-mod`, kernel.md, Build stamps).
 
 A module only loads into its own kernel (struct layouts follow
 `CONFIG_SMP`, the SMP form uses shared memory and atomics, vermagic says
@@ -80,6 +81,56 @@ dependencies, reference counts, parameters, sysfs) work as for any arch.
   `kw_irq_flags` and `kw_irq_word`. Without `CONFIG_MODULES` none of this
   is built or exported (`kmod.o` and `module.o` are `obj-$(CONFIG_MODULES)`,
   the `kw_kmod_cpu_start()` hooks are empty inlines).
+
+## Building in the guest
+
+`kernel/build.sh modules` installs a kernel build tree as
+`vendor/build/kmod/lib/modules/RELEASE/build`, so a module builds in the
+guest the way it does on any Linux. A distro root does not see the base
+initramfs's `/lib/modules`, so mount the host's there, which also gives
+`modprobe` the kernel's own modules:
+
+```sh
+node js/cli.ts --kernel vendor/build/kernel-mod/vmlinux32.wasm --distro alpine \
+	--mount vendor/build/kmod/lib/modules:/lib/modules:ro
+# in the guest
+apk add clang lld make binaryen
+make -C /lib/modules/$(uname -r)/build M=$PWD modules
+```
+
+- **The tree** is what Linux's `scripts/package/install-extmod-build`
+  collects for the header packages of `make deb-pkg` and `rpm-pkg`: the
+  headers, Kbuild, `Module.symvers`, and modpost and fixdep built for the
+  guest (`zig cc`, static aarch64 musl). build.sh adds kwko, built the same way, and the two
+  files of `kernel/tools/extmod/`.
+- **`GNUmakefile`**, which make prefers to Kbuild's `Makefile`, starts the
+  latter with `ARCH=wasm` and the guest's tools: `uname -m` says aarch64,
+  and a module's own Makefile may pass `CC=cc` (LKMPG's does).
+- **`scripts/kw-clang`** stands in for the fake-llvm wrapper: the same
+  compiler arguments from sh, since a Python start costs about 0.4 s under
+  kwemu and Kbuild runs the compiler 22 times for one module.
+- **The toolchain** is the distro's: clang 21 or newer, its wasm-ld (the
+  patches of toolchain.md are for linking vmlinux) and a wasm-opt with
+  `--table64-lowering`. Debian trixie's clang is 19, too old.
+
+The tree belongs to one kernel build, as its modules do (vermagic, below):
+after a kernel update a module built in the guest has to be built again.
+Its vermagic comes from the tree, so it does not show that the guest's clang
+is another version than the kernel's (Kbuild prints a warning).
+
+2026-12-14, Node 26 on Linux x86-64, Alpine 3.24 (clang 22.1.3), the build
+tree over 9p:
+
+| What | Cost |
+| --- | --- |
+| build tree | 7,297 files, 51 MB (gzip -9 12 MB); as an erofs image (`zstd,level=15`, 64 KiB clusters) with the kernel's modules 12.3 MB, of which a build reads 6.3 MB |
+| `apk add` of the toolchain | 121.6 MB of packages and 3.0 MB of indexes, 342 MB installed |
+| LKMPG's hello-1 from an empty directory, 6 builds each | UP 42.0-42.5 s; 4 CPUs (`-j4`) 35.0-35.6 s |
+| the same after a change to hello-1.c, 1 build | UP 18.3 s |
+| largest process | 126 MiB (clang); the guest works with 768 MiB, the toolchain on the overlay in RAM |
+
+clang takes 12 s for one file, nearly all of it parsing the headers
+`linux/module.h` includes, and Kbuild compiles three files for one module.
 
 ## Which kernel a module is for (vermagic)
 
@@ -279,6 +330,7 @@ with `UNKERNEL_TEST_KOUT_OTHER`, the test modules built against another
 modules kernel refused), and
 the bundle of the pair with that one cpio booted with 1 CPU and 2
 (`uname -r`, iso9660 on request, `modprobe kwbt` with bluetooth and
-libaes). The
+libaes). With `UNKERNEL_TEST_APK` (an Alpine mirror) it also builds two of
+the test modules in Alpine, UP and SMP, and loads them there. The
 header lists its variables; each kernel's tests skip when it is not
 built.

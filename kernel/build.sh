@@ -19,7 +19,9 @@
 # wasm64 and a lowered side module (arch/wasm/include/asm/module.h), lowers
 # that kernel, installs the modules (make modules_install, depmod) into
 # vendor/build/kmod/lib/modules/RELEASE and packs vendor/build/kmod/lib as
-# vendor/build/kmod/modules.cpio, to append to an initramfs. With KW_SMP=1
+# vendor/build/kmod/modules.cpio, to append to an initramfs. RELEASE/build
+# (not in the cpio) is the build tree for building modules in the guest
+# (.agents/kernel/kmod.md, Building in the guest). With KW_SMP=1
 # it does the same for the SMP kernel (kernel-mod-smp; kw_modules_smp.config
 # gives it the release 7.3.8-smp+, the UP one's is 7.3.8+), so the cpio
 # holds both sets, each in its kernel's /lib/modules/RELEASE.
@@ -441,17 +443,34 @@ install_modules() {
 	depmod="$(PATH="$PATH:/usr/sbin:/sbin" command -v depmod || true)"
 	[ -n "$depmod" ] || { echo "modules: no depmod (kmod) on this host" >&2; return 1; }
 	"$depmod" -b "$dest" -ae -E "$out/Module.symvers" "$release"
-	# A link to this host's build directory, nothing for the guest.
+	# modules_install links build to this host's build directory.
 	rm -f "$dest/lib/modules/$release/build"
+	install_build_tree "$dest/lib/modules/$release/build" "$@"
 	echo "modules ($variant): $dest/lib/modules/$release"
 	pack_modules
 }
 
-# pack_modules: $kmod_out/lib, every release installed there, as a newc
-# cpio with root-owned files, $kmod_out/modules.cpio, to append to an
-# initramfs (cat base.cpio modules.cpio).
+# install_build_tree DEST MAKE...: the kernel build tree that a module is
+# built against in the guest (kernel/kmod.md, Building in the guest): what
+# the kernel's own header packages hold (headers, Module.symvers, Kbuild and
+# its host programs, here for aarch64), kwko, and the guest's toolchain
+# (kernel/tools/extmod).
+install_build_tree() {
+	local dest="$1" cc="$zig cc -target aarch64-linux-musl -mcpu=generic -s"
+	shift
+	"$@" run-command KBUILD_RUN_COMMAND="env CC='$cc' \$(srctree)/scripts/package/install-extmod-build $dest"
+	mkdir -p "$dest/arch/wasm/tools"
+	$cc -O2 -o "$dest/arch/wasm/tools/kwko" "$ksrc/arch/wasm/tools/kwko.c"
+	install -m 755 "$root/kernel/tools/extmod/kw-clang" "$dest/scripts/"
+	install -m 644 "$root/kernel/tools/extmod/GNUmakefile" "$dest/"
+}
+
+# pack_modules: $kmod_out/lib, every release installed there without its
+# build tree (51 MB), as a newc cpio with root-owned files,
+# $kmod_out/modules.cpio, to append to an initramfs (cat base.cpio
+# modules.cpio).
 pack_modules() {
-	(cd "$kmod_out" && find lib -print0 | LC_ALL=C sort -z |
+	(cd "$kmod_out" && find lib -path 'lib/modules/*/build' -prune -o -print0 | LC_ALL=C sort -z |
 		cpio --null -o -H newc -R 0:0 --reproducible --quiet) >"$kmod_out/modules.cpio"
 	echo "modules: $kmod_out/modules.cpio ($(ls "$kmod_out/lib/modules" | tr '\n' ' ' | sed 's/ $//'))"
 }
