@@ -9,13 +9,14 @@ information (sections, symbols, relocations), so that the rest of modpost
 runs unchanged: the exports of vmlinux.o and of modules, modinfo, the
 .mod.c of a module. mk_elfconfig yields ELFCLASS64 for wasm64.
 ---
- scripts/mod/Makefile       |   4 +-
- scripts/mod/mk_elfconfig.c |  19 +-
- scripts/mod/modpost.c      |  75 +++-
- scripts/mod/modpost.h      |   3 +
- scripts/mod/wasm.c         | 720 +++++++++++++++++++++++++++++++++++++
- scripts/mod/wasm.h         |  14 +
- 6 files changed, 820 insertions(+), 15 deletions(-)
+ scripts/mod/Makefile                 |   4 +-
+ scripts/mod/mk_elfconfig.c           |  19 +-
+ scripts/mod/modpost.c                |  75 ++-
+ scripts/mod/modpost.h                |   3 +
+ scripts/mod/wasm.c                   | 720 +++++++++++++++++++++++++++
+ scripts/mod/wasm.h                   |  14 +
+ scripts/package/install-extmod-build |   2 +-
+ 7 files changed, 821 insertions(+), 16 deletions(-)
  create mode 100644 scripts/mod/wasm.c
  create mode 100644 scripts/mod/wasm.h
 
@@ -974,3 +975,15 @@ new file mode 100644
 +		  size_t *elf_size);
 +
 +#endif
+diff --git a/scripts/package/install-extmod-build b/scripts/package/install-extmod-build
+--- a/scripts/package/install-extmod-build
++++ b/scripts/package/install-extmod-build
+@@ -56,7 +56,7 @@ if [ "${CC}" != "${HOSTCC}" ]; then
+ 	cat "${destdir}/scripts/Makefile" - <<-'EOF' > "${destdir}/scripts/Kbuild"
+ 	subdir-y += basic
+ 	hostprogs-always-y += mod/modpost
+-	mod/modpost-objs := $(addprefix mod/, modpost.o file2alias.o sumversion.o symsearch.o)
++	mod/modpost-objs := $(addprefix mod/, modpost.o file2alias.o sumversion.o symsearch.o wasm.o)
+ 	EOF
+ 
+ 	# HOSTCXX is not overridden. The C++ compiler is used to build:
