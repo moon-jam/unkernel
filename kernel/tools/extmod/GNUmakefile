@@ -7,7 +7,7 @@
 #   make -C /lib/modules/$(uname -r)/build M=$PWD [modules|clean|...]
 #
 # The kernel is wasm64 while uname -m says aarch64, so the architecture and
-# the tools are named here: clang 21 or newer, wasm-ld and wasm-opt, which on
+# the tools are named here: clang, wasm-ld and wasm-opt, which on
 # Alpine are the packages clang, lld and binaryen. They win over a CC= or an
 # ARCH= that a module's own Makefile passes.
 

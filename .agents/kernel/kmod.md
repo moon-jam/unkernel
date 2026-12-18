@@ -109,9 +109,13 @@ make -C /lib/modules/$(uname -r)/build M=$PWD modules
 - **`scripts/kw-clang`** stands in for the fake-llvm wrapper: the same
   compiler arguments from sh, since a Python start costs about 0.4 s under
   kwemu and Kbuild runs the compiler 22 times for one module.
-- **The toolchain** is the distro's: clang 21 or newer, its wasm-ld (the
-  patches of toolchain.md are for linking vmlinux) and a wasm-opt with
-  `--table64-lowering`. Debian trixie's clang is 19, too old.
+- **The toolchain** is the distro's: clang, its wasm-ld (the patches of
+  toolchain.md are for linking vmlinux) and a wasm-opt with
+  `--table64-lowering`. On Alpine these are the packages clang, lld and
+  binaryen. On Debian trixie they are clang-19, lld-19 and binaryen, with
+  `/usr/lib/llvm-19/bin` first in `PATH`, and kmod has `insmod`; there
+  `hello-1` and a module that calls through function pointers build and
+  load (2026-12-18).
 
 The tree belongs to one kernel build, as its modules do (vermagic, below):
 after a kernel update a module built in the guest has to be built again.
